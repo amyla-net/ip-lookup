@@ -1,0 +1,55 @@
+{
+    "name": "amyla/ip-lookup",
+    "description": "Resolve IPv4 and IPv6 countries offline with your own MMDB or an explicit deployment command.",
+    "type": "library",
+    "license": "MIT",
+    "keywords": ["country", "geolocation", "ip", "ipv6", "mmdb", "offline"],
+    "support": {
+        "issues": "https://github.com/amyla-net/ip-lookup/issues",
+        "source": "https://github.com/amyla-net/ip-lookup"
+    },
+    "require": {
+        "php": "^8.3",
+        "composer-runtime-api": "^2.2",
+        "maxmind-db/reader": "^1.15"
+    },
+    "require-dev": {
+        "laravel/pint": "^1.25",
+        "phpunit/phpunit": "^12.5 || ^13.0"
+    },
+    "suggest": {
+        "ext-curl": "Needed only for the install and update commands."
+    },
+    "bin": ["bin/ip-lookup"],
+    "autoload": {
+        "psr-4": {
+            "Amyla\\IpLookup\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "Tests\\": "tests/"
+        }
+    },
+    "archive": {
+        "exclude": [
+            "/*",
+            "/.*",
+            "!/composer.json",
+            "!/LICENSE",
+            "!/README.md",
+            "!/CHANGELOG.md",
+            "!/DATA_SOURCES.md",
+            "!/bin/ip-lookup",
+            "!/src/*.php"
+        ]
+    },
+    "scripts": {
+        "test": "phpunit",
+        "lint": "pint --test"
+    },
+    "config": {
+        "sort-packages": true,
+        "allow-plugins": false
+    }
+}

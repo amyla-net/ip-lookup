@@ -5,3 +5,7 @@
 /.env.*
 /.idea/
 /.vscode/
+*.mmdb
+*.mmdb.ip-lookup.*
+/storage/
+/data/

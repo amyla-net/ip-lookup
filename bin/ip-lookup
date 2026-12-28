@@ -1,0 +1,82 @@
+#!/usr/bin/env php
+<?php
+
+declare(strict_types=1);
+
+use Amyla\IpLookup\CountryLookup;
+use Amyla\IpLookup\DatabaseManager;
+use Amyla\IpLookup\IpLocate;
+
+require $_composer_autoload_path ?? __DIR__.'/../vendor/autoload.php';
+
+$usage = <<<'HELP'
+Usage:
+  ip-lookup install iplocate [--path=FILE] [--revision=COMMIT] [--sha256=HASH]
+  ip-lookup update           [--path=FILE] [--revision=COMMIT] [--sha256=HASH]
+  ip-lookup status           [--path=FILE]
+  ip-lookup license iplocate
+
+Commands never prompt. Only install and update download data.
+Default path: IP_LOOKUP_DATABASE or storage/app/private/ip-lookup/country.mmdb
+Use a full Git commit and SHA-256 to pin an approved snapshot.
+HELP;
+
+$args = array_slice($argv, 1);
+$command = array_shift($args);
+if (in_array($command, ['help', '--help', '-h'], true) && ! $args) {
+    echo $usage.PHP_EOL;
+    exit(0);
+}
+if ($command === 'license' && $args === ['iplocate']) {
+    echo IpLocate::NOTICE.PHP_EOL;
+    exit(0);
+}
+
+try {
+    if (! in_array($command, ['install', 'update', 'status'], true)
+        || ($command === 'install' && array_shift($args) !== 'iplocate')) {
+        throw new InvalidArgumentException;
+    }
+    $options = [];
+    foreach ($args as $argument) {
+        if ($argument === '--no-interaction') {
+            continue;
+        }
+        if (! preg_match('/\A--(path|revision|sha256)=(.+)\z/', $argument, $parts)
+            || isset($options[$parts[1]]) || ($command === 'status' && $parts[1] !== 'path')) {
+            throw new InvalidArgumentException;
+        }
+        $options[$parts[1]] = $parts[2];
+    }
+    if ((isset($options['revision']) && ! preg_match('/\A[a-f0-9]{40}\z/', $options['revision']))
+        || (isset($options['sha256']) && ! preg_match('/\A[a-f0-9]{64}\z/', $options['sha256']))) {
+        throw new InvalidArgumentException;
+    }
+
+    $path = $options['path'] ?? CountryLookup::defaultPath();
+    $manager = new DatabaseManager($path);
+    if ($command !== 'status') {
+        fwrite(STDERR, IpLocate::NOTICE.PHP_EOL);
+        $changed = $manager->sync($command === 'update', $options['revision'] ?? null, $options['sha256'] ?? null);
+        echo $changed ? "Installed\n" : "Already current\n";
+    }
+    $status = $manager->status();
+    echo 'Path: '.$path.PHP_EOL;
+    foreach ($status as $key => $value) {
+        if ($value !== null) {
+            echo $key.': '.$value.PHP_EOL;
+        }
+    }
+    if ($command === 'status' && $status['provider'] === 'iplocate') {
+        echo IpLocate::NOTICE.PHP_EOL;
+    }
+} catch (InvalidArgumentException) {
+    fwrite(STDERR, $usage.PHP_EOL);
+    exit(2);
+} catch (RuntimeException $error) {
+    fwrite(STDERR, $error->getMessage().PHP_EOL);
+    exit(1);
+} catch (Throwable) {
+    fwrite(STDERR, "Operation failed. Check the database path and PHP installation.\n");
+    exit(1);
+}
