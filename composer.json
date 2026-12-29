@@ -1,9 +1,9 @@
 {
     "name": "amyla/ip-lookup",
-    "description": "Resolve IPv4 and IPv6 countries offline with your own MMDB or an explicit deployment command.",
+    "description": "Resolve IPv4 and IPv6 countries, regions and cities offline using local MMDB files.",
     "type": "library",
     "license": "MIT",
-    "keywords": ["country", "geolocation", "ip", "ipv6", "mmdb", "offline"],
+    "keywords": ["city", "country", "geolocation", "ip", "ipv6", "mmdb", "offline", "region"],
     "support": {
         "issues": "https://github.com/amyla-net/ip-lookup/issues",
         "source": "https://github.com/amyla-net/ip-lookup"
@@ -18,7 +18,8 @@
         "phpunit/phpunit": "^12.5 || ^13.0"
     },
     "suggest": {
-        "ext-curl": "Needed only for the install and update commands."
+        "ext-curl": "Needed only for the install and update commands.",
+        "ext-zlib": "Needed to install and update DB-IP City Lite."
     },
     "bin": ["bin/ip-lookup"],
     "autoload": {

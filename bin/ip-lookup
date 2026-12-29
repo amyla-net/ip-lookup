@@ -5,20 +5,24 @@ declare(strict_types=1);
 
 use Amyla\IpLookup\CountryLookup;
 use Amyla\IpLookup\DatabaseManager;
+use Amyla\IpLookup\DbIpCity;
 use Amyla\IpLookup\IpLocate;
+use Amyla\IpLookup\LocationLookup;
 
 require $_composer_autoload_path ?? __DIR__.'/../vendor/autoload.php';
 
 $usage = <<<'HELP'
 Usage:
-  ip-lookup install iplocate [--path=FILE] [--revision=COMMIT] [--sha256=HASH]
-  ip-lookup update           [--path=FILE] [--revision=COMMIT] [--sha256=HASH]
-  ip-lookup status           [--path=FILE]
-  ip-lookup license iplocate
+  ip-lookup install iplocate  [--path=FILE] [--revision=COMMIT] [--sha256=HASH]
+  ip-lookup install dbip-city [--path=FILE] [--revision=YYYY-MM --sha256=HASH]
+  ip-lookup update [iplocate|dbip-city] [--path=FILE] [--revision=REV] [--sha256=HASH]
+  ip-lookup status [iplocate|dbip-city] [--path=FILE]
+  ip-lookup license iplocate|dbip-city
 
 Commands never prompt. Only install and update download data.
-Default path: IP_LOOKUP_DATABASE or storage/app/private/ip-lookup/country.mmdb
-Use a full Git commit and SHA-256 to pin an approved snapshot.
+Country: IP_LOOKUP_DATABASE or storage/app/private/ip-lookup/country.mmdb
+City: IP_LOOKUP_CITY_DATABASE or storage/app/private/ip-lookup/city.mmdb
+Use the SHA-256 of the uncompressed MMDB to pin an approved snapshot.
 HELP;
 
 $args = array_slice($argv, 1);
@@ -27,16 +31,22 @@ if (in_array($command, ['help', '--help', '-h'], true) && ! $args) {
     echo $usage.PHP_EOL;
     exit(0);
 }
-if ($command === 'license' && $args === ['iplocate']) {
-    echo IpLocate::NOTICE.PHP_EOL;
-    exit(0);
-}
-
 try {
-    if (! in_array($command, ['install', 'update', 'status'], true)
-        || ($command === 'install' && array_shift($args) !== 'iplocate')) {
+    if (! in_array($command, ['install', 'update', 'status', 'license'], true)) {
         throw new InvalidArgumentException;
     }
+    $provider = in_array($args[0] ?? null, [IpLocate::NAME, DbIpCity::NAME], true) ? array_shift($args) : null;
+    if ($command === 'license') {
+        if ($provider === null || $args !== []) {
+            throw new InvalidArgumentException;
+        }
+        echo ($provider === DbIpCity::NAME ? DbIpCity::NOTICE : IpLocate::NOTICE).PHP_EOL;
+        exit(0);
+    }
+    if ($command === 'install' && $provider === null) {
+        throw new InvalidArgumentException;
+    }
+
     $options = [];
     foreach ($args as $argument) {
         if ($argument === '--no-interaction') {
@@ -48,15 +58,28 @@ try {
         }
         $options[$parts[1]] = $parts[2];
     }
-    if ((isset($options['revision']) && ! preg_match('/\A[a-f0-9]{40}\z/', $options['revision']))
+    if ($provider === null) {
+        $path = $options['path'] ?? CountryLookup::defaultPath();
+        // Keep existing country jobs on their original path when both are installed.
+        if (! isset($options['path']) && getenv('IP_LOOKUP_DATABASE') === false
+            && ! file_exists($path) && ! file_exists($path.'.ip-lookup.json')
+            && DatabaseManager::recordedProvider(LocationLookup::defaultPath()) === DbIpCity::NAME) {
+            $path = LocationLookup::defaultPath();
+        }
+        $provider = DatabaseManager::recordedProvider($path) ?? IpLocate::NAME;
+    } else {
+        $path = $options['path'] ?? ($provider === DbIpCity::NAME ? LocationLookup::defaultPath() : CountryLookup::defaultPath());
+    }
+    $source = $provider === DbIpCity::NAME ? new DbIpCity : new IpLocate;
+    if ((isset($options['revision']) && ! preg_match($source::REVISION, $options['revision']))
+        || ($source instanceof DbIpCity && isset($options['revision']) && ! isset($options['sha256']))
         || (isset($options['sha256']) && ! preg_match('/\A[a-f0-9]{64}\z/', $options['sha256']))) {
         throw new InvalidArgumentException;
     }
 
-    $path = $options['path'] ?? CountryLookup::defaultPath();
-    $manager = new DatabaseManager($path);
+    $manager = new DatabaseManager($path, $source);
     if ($command !== 'status') {
-        fwrite(STDERR, IpLocate::NOTICE.PHP_EOL);
+        fwrite(STDERR, $source::NOTICE.PHP_EOL);
         $changed = $manager->sync($command === 'update', $options['revision'] ?? null, $options['sha256'] ?? null);
         echo $changed ? "Installed\n" : "Already current\n";
     }
@@ -67,8 +90,8 @@ try {
             echo $key.': '.$value.PHP_EOL;
         }
     }
-    if ($command === 'status' && $status['provider'] === 'iplocate') {
-        echo IpLocate::NOTICE.PHP_EOL;
+    if ($command === 'status' && $status['provider'] === $source::NAME) {
+        echo $source::NOTICE.PHP_EOL;
     }
 } catch (InvalidArgumentException) {
     fwrite(STDERR, $usage.PHP_EOL);
