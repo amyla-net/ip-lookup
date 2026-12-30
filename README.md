@@ -231,3 +231,9 @@ The separate **DB-IP City Lite discovery** workflow runs every Monday at
 with PHP cURL, use `php scripts/check-dbip-city.php` after Composer setup.
 It reads only the publisher's page and fails if the installer cannot identify
 a unique monthly MMDB link and checksum. It never installs or updates data.
+
+When discovery fails on `main` in `amyla-net/ip-lookup`, a separate job opens
+one GitHub issue assigned to `nsabosch` with a link to the failed run. Further
+failures reuse the open issue. The next successful scheduled or manual
+check on `main` closes it. Canceled runs and checks on other branches leave
+issues unchanged. A skipped schedule cannot report a failure.
