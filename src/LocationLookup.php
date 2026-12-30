@@ -49,18 +49,39 @@ final class LocationLookup
                 continue;
             }
             $city = $record['city'] ?? null;
-            $names = $city['names'] ?? null;
-            if (self::cityId($city['geoname_id'] ?? null) !== null
-                || (is_array($names) && ! array_is_list($names) && array_filter($names, self::validName(...)))) {
+            if (self::geonameId($city['geoname_id'] ?? null) !== null || self::hasName($city['names'] ?? null)) {
                 return true;
             }
-            if ($knownCity && (is_array($record['subdivisions'][0] ?? null) || is_array($record['location'] ?? null))) {
+            if ($knownCity && self::hasLocationDetails($record)) {
                 return true;
             }
         }
 
         // A regional extract might not cover any of the sample networks.
         return ! $mapped && $knownCity;
+    }
+
+    private static function hasLocationDetails(array $record): bool
+    {
+        $region = $record['subdivisions'][0] ?? null;
+        if (self::regionCode($region['iso_code'] ?? null) !== null
+            || self::geonameId($region['geoname_id'] ?? null) !== null
+            || self::hasName($region['names'] ?? null)) {
+            return true;
+        }
+
+        $location = $record['location'] ?? null;
+        if (! is_array($location)) {
+            return false;
+        }
+        // Zero is a valid coordinate.
+        foreach ($location as $field => $value) {
+            if (is_string($field) && (is_int($value) || is_float($value) || self::validName($value))) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     public function lookup(#[SensitiveParameter] ?string $ip, string $locale = 'en'): ?Location
@@ -75,24 +96,34 @@ final class LocationLookup
 
         // City MMDBs list subdivisions from largest to smallest.
         $region = $record['subdivisions'][0] ?? null;
-        $code = $region['iso_code'] ?? null;
         $city = $record['city'] ?? null;
 
         return new Location(
             countryCode: $country,
-            regionCode: is_string($code) && preg_match('/\A[A-Z0-9]{1,3}\z/', $code) ? $code : null,
+            regionCode: self::regionCode($region['iso_code'] ?? null),
             regionName: self::name($region['names'] ?? null, $locale),
-            cityGeonameId: self::cityId($city['geoname_id'] ?? null),
+            cityGeonameId: self::geonameId($city['geoname_id'] ?? null),
             cityName: self::name($city['names'] ?? null, $locale),
         );
     }
 
-    private static function cityId(mixed $id): ?int
+    private static function regionCode(mixed $code): ?string
+    {
+        return is_string($code) && preg_match('/\A[A-Z0-9]{1,3}\z/', $code) ? $code : null;
+    }
+
+    private static function geonameId(mixed $id): ?int
     {
         return is_int($id) && $id > 0 && $id <= 0xFFFFFFFF ? $id : null;
     }
 
-    private static function validName(mixed $name): bool
+    private static function hasName(mixed $names): bool
+    {
+        return is_array($names) && ! array_is_list($names) && array_filter($names, self::validName(...));
+    }
+
+    /** @internal Shared by the installer and the runtime lookup. */
+    public static function validName(mixed $name): bool
     {
         return is_string($name) && trim($name) !== '' && preg_match('/\A[^\p{Cc}]+\z/u', $name);
     }

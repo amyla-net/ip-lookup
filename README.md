@@ -188,9 +188,10 @@ provider of a managed file or overwrites a custom MMDB.
 For an operator-supplied file, use `status dbip-city --path=...` to check
 City compatibility offline. The check looks for a usable `country.iso_code`
 and either a city name in any language or a city GeoNames ID on the same
-record. For standard DB-IP and MaxMind City types, a subdivision or location
-record alongside the country also suffices. If none of the sample networks
-are mapped, only these known City types pass based on MMDB metadata.
+record. For standard DB-IP and MaxMind City types, the country plus a
+subdivision code, name, GeoNames ID or a populated location field also
+suffices. Empty fields are ignored. If none of the sample networks are
+mapped, only these known City types pass based on MMDB metadata.
 The samples are `1.1.1.1`, `8.8.8.8` and, for IPv6 files, `2001:4860:4860::8888`.
 A custom extract with limited coverage can fail this check. Managed City Lite
 files retain the stricter release and checksum checks described above.
@@ -205,6 +206,8 @@ runtime user. Installations use an advisory lock, same-directory staging and an
 atomic rename. Keep the adjacent `.ip-lookup.json` receipt with its MMDB and
 leave the lock file in place. The receipt recognizes the previous and incoming
 checksums so an interruption before the final rename keeps the old file valid.
+If an update replaces the MMDB during a status check, the CLI retries up to
+twice to read the checksum and metadata from the same file.
 If a checksum fails, inspect the files and restore a verified pair or install
 to a new empty path. Restart long-running workers after replacing a database.
 On ephemeral systems provision the file per release or use persistent storage.

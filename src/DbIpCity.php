@@ -101,8 +101,7 @@ REGEX;
             if (! is_string($code) || ! preg_match('/\A[A-Z]{2}\z/', $code) || in_array($code, ['XX', 'ZZ'], true)) {
                 throw new RuntimeException;
             }
-            $name = $record['city']['names']['en'] ?? null;
-            $hasCity = $hasCity || (is_string($name) && trim($name) !== '');
+            $hasCity = $hasCity || LocationLookup::validName($record['city']['names']['en'] ?? null);
         }
         if (! $hasCity) {
             throw new RuntimeException;

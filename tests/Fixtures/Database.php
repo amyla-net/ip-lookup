@@ -7,11 +7,11 @@ namespace Tests\Fixtures;
 /** Synthetic two-record MMDB v2. A missing second record leaves the range unmapped. */
 final class Database
 {
-    public static function bytes(array $first, ?array $second, string $type = 'Example-City', int $builtAt = 1767225600): string
+    public static function bytes(array $first, ?array $second, string $type = 'Example-City', int $builtAt = 1767225600, int $prefixLength = 101): string
     {
         $data = self::encode($first);
-        // A chain of zero bits. ::/101 (including 1.1.1.1) selects the first record.
-        $count = 101;
+        // ::/101 selects 1.1.1.1 but excludes 8.8.8.8. ::/96 selects all IPv4 addresses.
+        $count = $prefixLength;
         $left = $count + 16;
         $right = $second === null ? $count : $left + strlen($data);
         $tree = '';

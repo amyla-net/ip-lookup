@@ -142,6 +142,18 @@ final class CommandTest extends TestCase
         }
     }
 
+    public function test_update_of_a_missing_database_names_the_selected_installer(): void
+    {
+        $directory = sys_get_temp_dir().'/amyla-missing-'.bin2hex(random_bytes(8));
+        foreach (['dbip-city', 'iplocate'] as $provider) {
+            [$exit, $out, $error] = $this->runCommand(['update', $provider, '--path='.$directory.'/missing.mmdb'], null);
+            self::assertSame(1, $exit);
+            self::assertSame('', $out);
+            self::assertStringContainsString('install '.$provider, $error);
+            self::assertDirectoryDoesNotExist($directory);
+        }
+    }
+
     public function test_unknown_sources_and_bad_pins_fail_before_downloading(): void
     {
         foreach ([

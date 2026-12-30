@@ -27,12 +27,45 @@ final class DatabaseManager
     /** @return array{provider:string,revision:?string,sha256:string,bytes:int,built_at:string,stale:bool} */
     public function status(?int $now = null): array
     {
+        // The checksum and the MMDB reader open the path separately. If a
+        // rename splits those reads, retry even when both builds share a month.
+        for ($attempt = 0; $attempt < 3; $attempt++) {
+            $version = $this->fileVersion();
+            try {
+                $status = $this->readStatus($now);
+            } catch (RuntimeException $error) {
+                if ($version === $this->fileVersion()) {
+                    throw $error;
+                }
+
+                continue;
+            }
+            if ($version === $this->fileVersion()) {
+                return $status;
+            }
+        }
+
+        throw new RuntimeException('The database changed repeatedly during the status check. Try again.');
+    }
+
+    /** @return array{int,int,int,int} */
+    private function fileVersion(): array
+    {
         clearstatcache(true, $this->path);
-        if (! is_file($this->path) || ! is_readable($this->path)) {
+        $stat = @stat($this->path);
+        if ($stat === false || ! is_file($this->path) || ! is_readable($this->path)) {
             throw new RuntimeException('No readable database. Install a database or configure an existing local file.');
         }
 
+        return [$stat['dev'], $stat['ino'], $stat['size'], $stat['mtime']];
+    }
+
+    private function readStatus(?int $now): array
+    {
         $digest = hash_file('sha256', $this->path);
+        if ($digest === false) {
+            throw new RuntimeException('Cannot read the database checksum.');
+        }
         $revision = null;
         if ($this->hasManifest()) {
             $manifest = $this->readManifest();
@@ -59,7 +92,7 @@ final class DatabaseManager
     {
         $directory = dirname($this->path);
         if (! is_dir($directory) && ($update || (! @mkdir($directory, 0750, true) && ! is_dir($directory)))) {
-            throw new RuntimeException('Missing database directory. Check permissions or run install iplocate first.');
+            throw new RuntimeException('Missing database directory. Check permissions or run install '.$this->source::NAME.' first.');
         }
 
         $lockPath = $this->path.'.ip-lookup.lock';
@@ -93,7 +126,7 @@ final class DatabaseManager
             }
             $current = $this->status();
         } elseif ($update) {
-            throw new RuntimeException('Run install for the chosen provider before update.');
+            throw new RuntimeException('Run install '.$this->source::NAME.' before update.');
         } elseif ($this->hasManifest()) {
             // Recover from interruption between writing the first manifest and publishing the file.
             $this->readManifest();

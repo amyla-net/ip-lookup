@@ -8,6 +8,7 @@ use Amyla\IpLookup\DatabaseManager;
 use Amyla\IpLookup\DbIpCity;
 use Amyla\IpLookup\LocationLookup;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
 use RuntimeException;
 use Tests\Fixtures\CountryDatabase;
@@ -93,6 +94,15 @@ final class DbIpCityTest extends TestCase
             file_put_contents($this->path, Database::bytes($region, null, $type));
             self::assertSame('local', $this->manager()->status()['provider']);
         }
+        $country = ['country' => ['iso_code' => 'DE']];
+        foreach ([
+            ['subdivisions' => [['names' => ['de' => 'Bayern']]]],
+            ['location' => ['time_zone' => 'Europe/Berlin']],
+            ['location' => ['latitude' => 0, 'longitude' => 0]],
+        ] as $details) {
+            file_put_contents($this->path, Database::bytes($country + $details, null, 'GeoLite2-City'));
+            self::assertSame('local', $this->manager()->status()['provider']);
+        }
         self::assertSame([], $this->requests);
     }
 
@@ -105,6 +115,10 @@ final class DbIpCityTest extends TestCase
         yield 'flat country in a mislabeled file' => [['country_code' => 'DE'] + $city, null, 'GeoLite2-City'];
         yield 'country and city on different records' => [$country, $city, 'Example'];
         yield 'invalid city values' => [$country + ['city' => ['names' => ['en' => ' '], 'geoname_id' => 0]], null, 'Example'];
+        yield 'empty location' => [$country + ['location' => []], null, 'GeoLite2-City'];
+        yield 'empty subdivision' => [$country + ['subdivisions' => [[]]], null, 'GeoLite2-City'];
+        yield 'empty region names' => [$country + ['subdivisions' => [['names' => ['en' => ' ']]]], null, 'GeoLite2-City'];
+        yield 'blank time zone' => [$country + ['location' => ['time_zone' => ' ']], null, 'GeoLite2-City'];
     }
 
     #[DataProvider('incompatibleLocalFiles')]
@@ -149,7 +163,7 @@ final class DbIpCityTest extends TestCase
     public static function failures(): iterable
     {
         foreach (['csv only', 'ambiguous', 'foreign link', 'missing checksum', 'gzip', 'truncated', 'trailing', 'digest', 'pin',
-            'type', 'month', 'older release', 'no city', 'missing IPv6'] as $case) {
+            'type', 'month', 'older release', 'no city', 'unusable city name', 'missing IPv6'] as $case) {
             yield $case => [$case];
         }
     }
@@ -179,11 +193,22 @@ final class DbIpCityTest extends TestCase
             'month' => $this->page = str_replace('2026-02', '2026-03', $this->page),
             'older release' => $this->release('2025-12', 'Munich'),
             'no city' => $this->publish('2026-01', Database::bytes($country, $country, 'DBIP-City-Lite')),
-            'missing IPv6' => $this->publish('2026-01', Database::bytes($country + ['city' => ['names' => ['en' => 'Berlin']]], null, 'DBIP-City-Lite')),
+            'unusable city name' => $this->release('2026-02', "bad\nname"),
+            'missing IPv6' => $this->publish('2026-01', Database::bytes(
+                $country + ['city' => ['names' => ['en' => 'Berlin']]], null, 'DBIP-City-Lite', prefixLength: 96,
+            )),
         };
+        if ($case === 'missing IPv6') {
+            $sample = $this->path.'.sample';
+            file_put_contents($sample, gzdecode($this->archive));
+            $lookup = new LocationLookup($sample);
+            self::assertSame('Berlin', $lookup->lookup('8.8.8.8')?->cityName);
+            self::assertNull($lookup->lookup('2001:4860:4860::8888'));
+            unset($lookup);
+            unlink($sample);
+        }
         try {
             $manager->sync(true, null, $pin);
-            self::fail('Accepted an invalid City update');
         } catch (RuntimeException) {
             self::assertSame($before, $manager->status());
             self::assertSame($receipt, file_get_contents($this->path.'.ip-lookup.json'));
@@ -191,7 +216,36 @@ final class DbIpCityTest extends TestCase
             if (in_array($case, ['csv only', 'ambiguous', 'foreign link', 'missing checksum', 'older release'], true)) {
                 self::assertSame([self::PAGE], $this->requests);
             }
+
+            return;
         }
+        self::fail('Accepted an invalid City update');
+    }
+
+    #[RunInSeparateProcess]
+    public function test_status_retries_if_the_file_changes_after_hashing(): void
+    {
+        require __DIR__.'/Fixtures/replace-after-hashing.php';
+
+        mkdir(dirname($this->path));
+        $current = $this->release('2026-01', 'Munich');
+        foreach (['2026-02' => 'Hamburg', '2026-01' => 'Berlin'] as $month => $city) {
+            $next = $this->release($month, $city);
+            file_put_contents($this->path, $current);
+            file_put_contents($this->path.'.next', $next);
+            file_put_contents($this->path.'.ip-lookup.json', json_encode([
+                'provider' => 'dbip-city',
+                'revisions' => [hash('sha256', $current) => '2026-01', hash('sha256', $next) => $month],
+            ], JSON_THROW_ON_ERROR));
+
+            $status = $this->manager()->status();
+            self::assertFileDoesNotExist($this->path.'.next');
+            self::assertSame($month, $status['revision']);
+            self::assertSame(hash('sha256', $next), $status['sha256']);
+            self::assertSame(strlen($next), $status['bytes']);
+            self::assertSame($month.'-01T00:00:00Z', $status['built_at']);
+        }
+        self::assertSame([], $this->requests);
     }
 
     public function test_install_rejects_a_different_managed_provider_even_on_an_explicit_path(): void
