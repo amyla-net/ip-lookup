@@ -1,0 +1,28 @@
+name: DB-IP City Lite discovery
+
+on:
+  schedule:
+    - cron: '17 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  discovery:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # v2
+        with:
+          php-version: '8.4'
+          tools: composer:v2
+          extensions: curl
+          coverage: none
+      # Discovery uses only the package's own PHP classes and cURL.
+      - run: composer dump-autoload --no-dev --no-plugins --no-scripts
+      - name: Find a unique MMDB release and checksum on the download page
+        run: php scripts/check-dbip-city.php

@@ -22,6 +22,7 @@ Usage:
 Commands never prompt. Only install and update download data.
 Country: IP_LOOKUP_DATABASE or storage/app/private/ip-lookup/country.mmdb
 City: IP_LOOKUP_CITY_DATABASE or storage/app/private/ip-lookup/city.mmdb
+Use the same absolute path for deployment and application processes.
 Use the SHA-256 of the uncompressed MMDB to pin an approved snapshot.
 HELP;
 
@@ -84,6 +85,10 @@ try {
         echo $changed ? "Installed\n" : "Already current\n";
     }
     $status = $manager->status();
+    if ($status['stale']) {
+        fwrite(STDERR, 'Warning: Database is older than '.DatabaseManager::WARN_AFTER_DAYS." days. Check for an update.\n");
+    }
+    unset($status['stale']);
     echo 'Path: '.$path.PHP_EOL;
     foreach ($status as $key => $value) {
         if ($value !== null) {

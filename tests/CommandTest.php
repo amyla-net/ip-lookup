@@ -86,6 +86,62 @@ final class CommandTest extends TestCase
         }
     }
 
+    public function test_city_status_rejects_flat_and_nested_country_files_without_a_receipt(): void
+    {
+        $path = sys_get_temp_dir().'/amyla-country-'.bin2hex(random_bytes(8)).'.mmdb';
+        try {
+            foreach ([CountryDatabase::bytes(), CountryDatabase::bytes(nested: true)] as $bytes) {
+                file_put_contents($path, $bytes);
+                [$exit, $out, $error] = $this->runCommand(['status', 'dbip-city', '--path='.$path], null);
+                self::assertSame(1, $exit);
+                self::assertSame('', $out);
+                self::assertStringContainsString('City MMDB', $error);
+                self::assertSame(0, $this->runCommand(['status'], $path)[0]);
+                self::assertSame($bytes, file_get_contents($path));
+                self::assertFileDoesNotExist($path.'.ip-lookup.json');
+            }
+        } finally {
+            unlink($path);
+        }
+    }
+
+    public function test_local_city_status_uses_the_absolute_path_across_working_directories(): void
+    {
+        $path = sys_get_temp_dir().'/amyla-local-'.bin2hex(random_bytes(8)).'.mmdb';
+        $country = ['country' => ['iso_code' => 'DE']];
+        $place = $country + ['city' => ['names' => ['de' => 'München']]];
+        file_put_contents($path, Database::bytes($place, $country, builtAt: time()));
+        try {
+            [$exit, $out, $error] = $this->runCommand(['status', 'dbip-city'], null, $path, sys_get_temp_dir());
+            self::assertSame(0, $exit);
+            self::assertStringContainsString('Path: '.$path, $out);
+            self::assertStringContainsString('provider: local', $out);
+            self::assertSame('', $error);
+            self::assertFileDoesNotExist($path.'.ip-lookup.json');
+        } finally {
+            unlink($path);
+        }
+    }
+
+    public function test_old_builds_warn_on_stderr_without_changing_the_status_exit_code(): void
+    {
+        $path = sys_get_temp_dir().'/amyla-old-'.bin2hex(random_bytes(8)).'.mmdb';
+        $place = ['country' => ['iso_code' => 'DE'], 'city' => ['geoname_id' => 2950159]];
+        try {
+            foreach (['iplocate', 'dbip-city'] as $provider) {
+                $record = $provider === 'iplocate' ? ['country_code' => 'DE'] : $place;
+                file_put_contents($path, Database::bytes($record, null, builtAt: time() - 60 * 86400 - 1));
+                [$exit, $out, $error] = $this->runCommand(['status', $provider, '--path='.$path], null);
+                self::assertSame(0, $exit);
+                self::assertStringContainsString('built_at:', $out);
+                self::assertStringNotContainsString('Warning', $out);
+                self::assertStringContainsString('older than 60 days', $error);
+            }
+        } finally {
+            unlink($path);
+        }
+    }
+
     public function test_unknown_sources_and_bad_pins_fail_before_downloading(): void
     {
         foreach ([

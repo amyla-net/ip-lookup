@@ -24,9 +24,10 @@ IPv4-mapped IPv6 addresses follow the IPv4 rules. Use the application's trusted
 proxy configuration to determine the client address. Never use a raw forwarding
 header. A VPN or shared network can affect the estimate.
 
-## Look up a region and city (v0.2, unreleased)
+## Look up a region and city (v0.2.0)
 
-One City MMDB supplies all three fields. Review the [DB-IP City Lite terms
+City support requires `amyla/ip-lookup` version `^0.2.0`. One City MMDB supplies
+all three fields. Review the [DB-IP City Lite terms
 and attribution](DATA_SOURCES.md#city-databases) before installing it.
 Run these commands from the application root with PHP cURL and zlib.
 
@@ -54,7 +55,9 @@ $city = $place?->cityName;
 
 The result is a read-only `Location`. Invalid or non-public addresses,
 unavailable files, missing records and unusable countries return `null`.
-Use `hasDatabase()` to check file availability before obtaining an address.
+`hasDatabase()` checks file availability only. During deployment, run
+`vendor/bin/ip-lookup status dbip-city` to catch a country-only file at the
+City path. An individual address can still have a country without a city.
 
 | Property | Meaning |
 |---|---|
@@ -120,14 +123,7 @@ verifies the installation record for managed files. Custom files have no
 publisher checksum to compare. Exit codes are 0 for success, 1 for an
 operational error and 2 for invalid arguments.
 
-### Country paths and reproducible builds
-
-The CLI and `new CountryLookup()` use the exported `IP_LOOKUP_DATABASE`
-environment variable or `storage/app/private/ip-lookup/country.mmdb` relative to
-the current working directory. The CLI also accepts `--path=/absolute/file.mmdb`.
-An explicit argument wins. The standalone CLI does not read Laravel's `.env`.
-Use the same absolute path at deploy time and runtime if they have different
-working directories. Keep the file outside the public directory and Git.
+### Reproducible country builds
 
 For a reproducible build, pin the approved Git commit and SHA-256 printed by
 `status` on **each** deployment. An unpinned update follows the latest mirror.
@@ -146,12 +142,63 @@ when that trust boundary matters.
 
 ## Managing local installations
 
+### Paths for deployment and runtime
+
+Use the **same absolute paths** in deployment jobs, scheduled tasks, web
+processes and workers. Relative paths depend on each process's working
+directory. The standalone CLI reads exported variables and does not load
+Laravel's `.env`. Keep databases outside the public directory and Git.
+
+```sh
+export IP_LOOKUP_CITY_DATABASE=/srv/app/shared/ip-lookup/city.mmdb
+export IP_LOOKUP_DATABASE=/srv/app/shared/ip-lookup/country.mmdb
+
+# Run the checks for the databases you use.
+vendor/bin/ip-lookup status dbip-city
+vendor/bin/ip-lookup status iplocate
+```
+
+Set these variables in the application environment as well, or pass the
+same paths explicitly. CLI `--path` and constructor arguments take precedence
+over the environment.
+
+```sh
+vendor/bin/ip-lookup status dbip-city --path=/srv/app/shared/ip-lookup/city.mmdb
+vendor/bin/ip-lookup status iplocate --path=/srv/app/shared/ip-lookup/country.mmdb
+```
+
+```php
+$places = new Amyla\IpLookup\LocationLookup('/srv/app/shared/ip-lookup/city.mmdb');
+$countries = new Amyla\IpLookup\CountryLookup('/srv/app/shared/ip-lookup/country.mmdb');
+```
+
+Without an override, the country reader and CLI use
+`storage/app/private/ip-lookup/country.mmdb`. City uses
+`storage/app/private/ip-lookup/city.mmdb`. A City lookup needs only the City file.
+
+### Status and updates
+
 Use separate paths for City and Country. With both installed, use explicit
 `update dbip-city` and `update iplocate` jobs. Bare `update` and `status` keep
 the country default unless only a managed City file is configured. An exported
 `IP_LOOKUP_DATABASE` takes precedence for those bare commands. With `--path`,
 the installation record selects the provider. The CLI never switches the
 provider of a managed file or overwrites a custom MMDB.
+
+For an operator-supplied file, use `status dbip-city --path=...` to check
+City compatibility offline. The check looks for a usable `country.iso_code`
+and either a city name in any language or a city GeoNames ID on the same
+record. For standard DB-IP and MaxMind City types, a subdivision or location
+record alongside the country also suffices. If none of the sample networks
+are mapped, only these known City types pass based on MMDB metadata.
+The samples are `1.1.1.1`, `8.8.8.8` and, for IPv6 files, `2001:4860:4860::8888`.
+A custom extract with limited coverage can fail this check. Managed City Lite
+files retain the stricter release and checksum checks described above.
+
+`status`, `install` and `update` warn on standard error when a database was
+built more than 60 days ago. The age comes from the MMDB build timestamp,
+so copying a file leaves its age unchanged. A warning preserves exit code 0
+and never triggers a download.
 
 Use a trusted writable directory for the deploy user and read access for the
 runtime user. Installations use an advisory lock, same-directory staging and an
@@ -175,3 +222,9 @@ Include them when sharing images or other artifacts containing the data.
 From a source checkout run `composer install`, `composer test`, `composer lint`
 and `bash tests/check-distribution.sh`. Tests generate synthetic records locally.
 The archive check compares committed Git and Composer exports.
+
+The separate **DB-IP City Lite discovery** workflow runs every Monday at
+06:17 UTC and can also be started manually. To run it from a source checkout
+with PHP cURL, use `php scripts/check-dbip-city.php` after Composer setup.
+It reads only the publisher's page and fails if the installer cannot identify
+a unique monthly MMDB link and checksum. It never installs or updates data.

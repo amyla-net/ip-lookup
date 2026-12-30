@@ -11,6 +11,8 @@ use Throwable;
 /** @internal Called only by the explicit deployment command. */
 final class DatabaseManager
 {
+    public const WARN_AFTER_DAYS = 60;
+
     private readonly string $manifest;
 
     public function __construct(private readonly string $path, private readonly IpLocate|DbIpCity $source = new IpLocate)
@@ -22,8 +24,8 @@ final class DatabaseManager
         $this->manifest = $path.'.ip-lookup.json';
     }
 
-    /** @return array{provider:string,revision:?string,sha256:string,bytes:int,built_at:string} */
-    public function status(): array
+    /** @return array{provider:string,revision:?string,sha256:string,bytes:int,built_at:string,stale:bool} */
+    public function status(?int $now = null): array
     {
         clearstatcache(true, $this->path);
         if (! is_file($this->path) || ! is_readable($this->path)) {
@@ -40,12 +42,15 @@ final class DatabaseManager
             }
         }
 
+        $builtAt = $this->inspect($this->path, $revision);
+
         return [
             'provider' => $revision === null ? 'local' : $this->source::NAME,
             'revision' => $revision,
             'sha256' => $digest,
             'bytes' => filesize($this->path),
-            'built_at' => $this->inspect($this->path, $revision),
+            'built_at' => gmdate('Y-m-d\TH:i:s\Z', $builtAt),
+            'stale' => $builtAt < ($now ?? time()) - self::WARN_AFTER_DAYS * 86400,
         ];
     }
 
@@ -225,19 +230,27 @@ final class DatabaseManager
         return $data;
     }
 
-    private function inspect(string $path, ?string $revision): string
+    private function inspect(string $path, ?string $revision): int
     {
+        $localCity = $revision === null && $this->source instanceof DbIpCity;
         try {
             $reader = new Reader($path);
-            $metadata = $reader->metadata();
             if ($revision !== null) {
                 $this->source->verify($reader, $revision);
+            } elseif ($localCity && ! LocationLookup::supportsDatabase($reader)) {
+                throw new RuntimeException;
             }
-            $reader->close();
 
-            return gmdate('Y-m-d\TH:i:s\Z', (int) $metadata->buildEpoch);
+            return (int) $reader->metadata()->buildEpoch;
         } catch (Throwable) {
+            if ($localCity) {
+                throw new RuntimeException('Cannot verify a compatible City MMDB. Check the path, format and sample coverage.');
+            }
             throw new RuntimeException('The MMDB is unreadable or has an unexpected provider format or release.');
+        } finally {
+            if (isset($reader)) {
+                $reader->close();
+            }
         }
     }
 }

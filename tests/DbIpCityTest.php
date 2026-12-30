@@ -61,14 +61,59 @@ final class DbIpCityTest extends TestCase
         $this->archive = gzencode($bytes);
     }
 
-    private function manager(): DatabaseManager
+    private function source(): DbIpCity
     {
-        return new DatabaseManager($this->path, new DbIpCity(function ($url, $destination, $limit) {
+        return new DbIpCity(function ($url, $destination, $limit) {
             $this->requests[] = $url;
             $contents = $url === self::PAGE ? $this->page : $this->archive;
             self::assertLessThanOrEqual($limit, strlen($contents));
             fwrite($destination, $contents);
-        }));
+        });
+    }
+
+    private function manager(): DatabaseManager
+    {
+        return new DatabaseManager($this->path, $this->source());
+    }
+
+    public function test_release_discovery_reads_only_the_page_and_selects_the_mmdb_checksum(): void
+    {
+        $release = $this->source()->snapshot(null, null);
+        self::assertSame('2026-01', $release->revision);
+        self::assertSame(sha1(gzdecode($this->archive)), $release->sha1);
+        self::assertSame([self::PAGE], $this->requests);
+        self::assertDirectoryDoesNotExist(dirname($this->path));
+    }
+
+    public function test_local_city_products_can_have_partial_records_on_the_sample_networks(): void
+    {
+        mkdir(dirname($this->path));
+        $region = ['country' => ['iso_code' => 'DE'], 'subdivisions' => [['iso_code' => 'BY']]];
+        foreach (['DBIP-City-Lite', 'GeoLite2-City', 'GeoIP2-City'] as $type) {
+            file_put_contents($this->path, Database::bytes($region, null, $type));
+            self::assertSame('local', $this->manager()->status()['provider']);
+        }
+        self::assertSame([], $this->requests);
+    }
+
+    public static function incompatibleLocalFiles(): iterable
+    {
+        $country = ['country' => ['iso_code' => 'DE']];
+        $city = ['city' => ['names' => ['en' => 'Munich']]];
+        yield 'MaxMind Country' => [$country, $country, 'GeoLite2-Country'];
+        yield 'only countries despite a City label' => [$country, $country, 'DBIP-City-Lite'];
+        yield 'flat country in a mislabeled file' => [['country_code' => 'DE'] + $city, null, 'GeoLite2-City'];
+        yield 'country and city on different records' => [$country, $city, 'Example'];
+        yield 'invalid city values' => [$country + ['city' => ['names' => ['en' => ' '], 'geoname_id' => 0]], null, 'Example'];
+    }
+
+    #[DataProvider('incompatibleLocalFiles')]
+    public function test_incompatible_local_city_files_fail_offline(array $first, ?array $second, string $type): void
+    {
+        mkdir(dirname($this->path));
+        file_put_contents($this->path, Database::bytes($first, $second, $type));
+        $this->expectExceptionMessage('City MMDB');
+        $this->manager()->status();
     }
 
     public function test_install_and_update_verify_the_uncompressed_file_and_skip_unchanged_archives(): void
@@ -103,7 +148,7 @@ final class DbIpCityTest extends TestCase
 
     public static function failures(): iterable
     {
-        foreach (['csv only', 'ambiguous', 'foreign link', 'gzip', 'truncated', 'trailing', 'digest', 'pin',
+        foreach (['csv only', 'ambiguous', 'foreign link', 'missing checksum', 'gzip', 'truncated', 'trailing', 'digest', 'pin',
             'type', 'month', 'older release', 'no city', 'missing IPv6'] as $case) {
             yield $case => [$case];
         }
@@ -124,6 +169,7 @@ final class DbIpCityTest extends TestCase
             'csv only' => $this->page = str_replace('.mmdb.gz', '.csv.gz', $this->page),
             'ambiguous' => $this->page .= $this->page,
             'foreign link' => $this->page = str_replace('download.db-ip.com', 'example.org', $this->page),
+            'missing checksum' => $this->page = str_replace(sha1(gzdecode($this->archive)), '', $this->page),
             'gzip' => $this->archive = 'not gzip',
             'truncated' => $this->archive = substr($this->archive, 0, -1),
             'trailing' => $this->archive .= 'extra',
@@ -142,7 +188,7 @@ final class DbIpCityTest extends TestCase
             self::assertSame($before, $manager->status());
             self::assertSame($receipt, file_get_contents($this->path.'.ip-lookup.json'));
             self::assertCount(3, glob($this->path.'*'));
-            if (in_array($case, ['csv only', 'ambiguous', 'foreign link', 'older release'], true)) {
+            if (in_array($case, ['csv only', 'ambiguous', 'foreign link', 'missing checksum', 'older release'], true)) {
                 self::assertSame([self::PAGE], $this->requests);
             }
         }
