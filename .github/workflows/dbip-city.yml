@@ -1,0 +1,97 @@
+name: DB-IP City Lite discovery
+
+on:
+  schedule:
+    - cron: '17 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A manual check and a scheduled check must not open the same issue twice.
+concurrency:
+  group: dbip-city-discovery-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  discovery:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # v2
+        with:
+          php-version: '8.4'
+          tools: composer:v2
+          extensions: curl
+          coverage: none
+      # Discovery uses only the package's own PHP classes and cURL.
+      - run: composer dump-autoload --no-dev --no-plugins --no-scripts
+      - name: Find a unique MMDB release and checksum on the download page
+        run: php scripts/check-dbip-city.php
+
+  issue:
+    name: Track discovery failures
+    needs: discovery
+    if: >-
+      ${{ !cancelled() && github.repository == 'amyla-net/ip-lookup' &&
+          github.ref == 'refs/heads/main' &&
+          (needs.discovery.result == 'success' || needs.discovery.result == 'failure') }}
+    permissions:
+      issues: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Open or resolve the DB-IP City Lite issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RESULT: ${{ needs.discovery.result }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          endpoint="repos/$GITHUB_REPOSITORY/issues"
+          marker='<!-- amyla-ip-lookup/dbip-city-discovery -->'
+          assignee=nsabosch
+          run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT"
+
+          # Match only this workflow's open issues, even if the title was edited.
+          issue=$(gh api "$endpoint?state=open&per_page=100" --paginate --slurp |
+            jq -c --arg marker "$marker" 'first(.[][] | select(
+              .pull_request == null and .user.login == "github-actions[bot]" and
+              ((.body // "") | startswith($marker))
+            )) // empty')
+
+          if [[ -z "$issue" ]]; then
+            if [[ "$RESULT" != failure ]]; then
+              exit 0
+            fi
+            body="$marker
+          The [DB-IP City Lite discovery check]($run_url) failed on main.
+
+          Check the run log and the [publisher's download page](https://db-ip.com/db/download/ip-to-city-lite). The installer needs one monthly MMDB link and its checksum.
+
+          This issue closes automatically after the next successful check on main."
+            issue=$(gh api --method POST "$endpoint" -f title='DB-IP City Lite discovery failed' \
+              -f body="$body" -f "assignees[]=$assignee")
+          fi
+
+          number=$(jq -er '.number' <<< "$issue")
+          if [[ "$RESULT" == success ]]; then
+            gh api --method PATCH "$endpoint/$number" -f state=closed -f state_reason=completed --silent
+            echo "Resolved issue #$number."
+            exit 0
+          fi
+
+          # GitHub can accept an issue but omit its assignee. Retry on the same issue.
+          assigned() {
+            jq -e --arg user "$assignee" 'any(.assignees[]; .login == $user)' >/dev/null
+          }
+          if ! assigned <<< "$issue"; then
+            if ! gh api --method POST "$endpoint/$number/assignees" -f "assignees[]=$assignee" | assigned; then
+              echo "::error::Could not assign issue #$number to $assignee."
+              exit 1
+            fi
+          fi
+          echo "Tracking this failure in issue #$number."

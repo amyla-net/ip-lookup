@@ -10,7 +10,9 @@ unzip -q "$work/source.zip" -d "$work/source"
 unzip -q "$work/package.zip" -d "$work/package"
 
 printf '%s\n' CHANGELOG.md DATA_SOURCES.md LICENSE README.md composer.json \
-  bin/ip-lookup src/CountryLookup.php src/DatabaseManager.php src/IpLocate.php | LC_ALL=C sort > "$work/expected"
+  bin/ip-lookup src/CountryLookup.php src/DatabaseManager.php src/DatabaseRelease.php \
+  src/DbIpCity.php src/DownloadsFiles.php src/IpLocate.php \
+  src/Location.php src/LocationLookup.php src/ReadsLocalDatabase.php | LC_ALL=C sort > "$work/expected"
 (cd "$work/package" && find . -type f -printf '%P\n' | LC_ALL=C sort) > "$work/actual"
 diff -u "$work/expected" "$work/actual"
 diff -ru "$work/source" "$work/package"

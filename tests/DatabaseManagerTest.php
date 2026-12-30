@@ -80,6 +80,17 @@ final class DatabaseManagerTest extends TestCase
         $this->assertCount(5, $this->requests);
     }
 
+    public function test_status_warns_only_after_sixty_full_days_from_the_mmdb_build_time(): void
+    {
+        $manager = $this->manager();
+        $manager->sync(false, null, null);
+        $threshold = strtotime('2026-03-02 00:00:00 UTC');
+        self::assertSame('2026-01-01T00:00:00Z', $manager->status()['built_at']);
+        self::assertFalse($manager->status($threshold)['stale']);
+        self::assertTrue($manager->status($threshold + 1)['stale']);
+        self::assertCount(3, $this->requests);
+    }
+
     public function test_update_switches_new_readers_and_pinning_skips_branch_resolution(): void
     {
         $manager = $this->manager();
